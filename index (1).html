@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSON Formatter, Validator &amp; Fixer</title>
+<meta name="description" content="Format, validate, minify and repair broken JSON in your browser. Fixes trailing commas, comments, single quotes, unquoted keys and more. Nothing is uploaded.">
+<style>
+:root{--canvas:#ebebe9;--panel:#fcfcfb;--chrome:#24262a;--chrome-ink:#ececea;--chrome-mute:#a2a5aa;--ink:#212326;--mute:#686c71;--line:#d2d3d0;--btn:#2a2c30;--btn-hi:#42454a;--btn-ink:#fff;--focus:#a8741a;--ok:#2d6a3e;--okbg:#e5efe7;--bad:#a3262a;--badbg:#f8e6e5;--k:#9a3b26;--s:#4a6b2a;--n:#94620a;--b:#266b6e}
+@media (prefers-color-scheme:dark){:root{--canvas:#141516;--panel:#1b1c1e;--chrome:#0f1011;--chrome-ink:#e4e4e0;--chrome-mute:#8d9095;--ink:#dcdcd7;--mute:#8e9095;--line:#2d2f32;--btn:#e6e6e1;--btn-hi:#fff;--btn-ink:#17181a;--focus:#d6a64a;--ok:#7cc48f;--okbg:#14261a;--bad:#f0928f;--badbg:#2c1716;--k:#e0a08c;--s:#a9c98b;--n:#e0c070;--b:#86c4c4}}
+*{box-sizing:border-box}
+body{margin:0;display:flex;flex-direction:column;min-height:100vh;background:var(--canvas);color:var(--ink);font:14px/1.5 system-ui,"Segoe UI",Roboto,sans-serif}
+.top{display:flex;align-items:baseline;gap:10px;padding:10px 16px;background:var(--chrome);color:var(--chrome-ink)}
+.logo{font:600 15px ui-monospace,Consolas,monospace;color:var(--chrome-mute)}
+.name{font-weight:650;font-size:15px}
+.tag{margin-left:auto;color:var(--chrome-mute);font-size:12.5px}
+@media (max-width:700px){.tag{display:none}}
+.tb{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.tb label{display:flex;align-items:center;gap:6px;color:var(--mute)}
+.sp{flex:1}
+button,select{font:inherit;padding:4px 12px;border-radius:4px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{background:var(--canvas)}
+button.primary{background:var(--btn);border-color:var(--btn);color:var(--btn-ink);font-weight:600}
+button.primary:hover{background:var(--btn-hi);border-color:var(--btn-hi)}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.panes{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);min-height:320px}
+@media (max-width:800px){.panes{grid-template-columns:1fr;grid-auto-rows:minmax(280px,1fr)}}
+.panes section{display:flex;flex-direction:column;background:var(--panel);min-width:0;min-height:0}
+h2{margin:0;padding:6px 16px;font-size:12px;font-weight:600;color:var(--mute);border-bottom:1px solid var(--line);background:var(--canvas)}
+textarea,pre#out{flex:1;margin:0;border:0;padding:14px 16px;width:100%;min-height:0;overflow:auto;background:var(--panel);color:var(--ink);font:13px/1.6 "Cascadia Code","SF Mono",Consolas,"Liberation Mono",monospace;white-space:pre;tab-size:2;resize:none;outline:none}
+textarea:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
+.k{color:var(--k)}.s{color:var(--s)}.n{color:var(--n)}.b{color:var(--b)}
+#status{padding:8px 16px;border-top:1px solid var(--line);background:var(--panel);color:var(--mute);max-height:34vh;overflow:auto}
+#status.ok{background:var(--okbg);color:var(--ok)}
+#status.bad{background:var(--badbg);color:var(--bad)}
+#status a{color:inherit}
+#status pre{margin:6px 0 0;padding:8px 10px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:4px;overflow:auto;font:12.5px/1.4 "Cascadia Code",Consolas,monospace}
+</style>
+</head>
+<body>
+<header class="top"><span class="logo">{ }</span><span class="name">JSON Fixer</span><span class="tag">Format, validate and repair JSON. Runs in your browser; nothing is uploaded.</span></header>
+<div class="tb">
+ <button id="fix" class="primary">Fix &amp; format</button>
+ <label>Indent <select id="indent"><option value="2">2 spaces</option><option value="4">4 spaces</option><option value="tab">Tab</option><option value="min">Minified</option></select></label>
+ <label><input type="checkbox" id="sort"> Sort keys</label>
+ <span class="sp"></span>
+ <button id="sample">Sample</button><button id="clear">Clear</button><button id="copy">Copy result</button>
+</div>
+<main class="panes">
+ <section><h2>Input</h2><textarea id="in" spellcheck="false" placeholder="Paste JSON here"></textarea></section>
+ <section><h2>Result</h2><pre id="out" aria-live="polite"></pre></section>
+</main>
+<div id="status" role="status"></div>
+<script>
+//#core-start
+class Num{constructor(r){this.raw=r}}
+class PErr extends Error{constructor(m,p){super(m);this.pos=p}}
+const STRICTNUM=/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const normNum=s=>s.replace(/^\+/,'').replace(/^(-?)\./,(_,m)=>m+'0.').replace(/\.(?=$|[eE])/,'').replace(/^(-?)0+(?=\d)/,(_,m)=>m);
+const QUOTES='"\'\u201C\u2018';
+function parseJSON(text,lenient){
+  let src=text,i=0;const fixes={};
+  const note=k=>{fixes[k]=(fixes[k]||0)+1};
+  const fail=(m,p)=>{throw new PErr(m,p===undefined?i:p)};
+  const bad=(k,m)=>{if(!lenient)fail(m);note(k)};
+  if(lenient){const m=/^\s*```[\w-]*\s*\n([\s\S]*?)\n?\s*```\s*$/.exec(src);if(m){src=m[1];note('codeFences')}}
+  const ws=()=>{for(;;){const c=src[i];
+    if(c===' '||c==='\t'||c==='\n'||c==='\r')i++;
+    else if(c==='\uFEFF'||c==='\u00A0'){bad('oddSpaces','Invisible character (BOM or non-breaking space)');i++}
+    else if(c==='/'&&src[i+1]==='/'){bad('comments',"Comments aren't allowed in JSON");while(i<src.length&&src[i]!=='\n')i++}
+    else if(c==='/'&&src[i+1]==='*'){bad('comments',"Comments aren't allowed in JSON");const e=src.indexOf('*/',i+2);if(e<0)fail('Comment is never closed');i=e+2}
+    else break}};
+  const ESC={b:'\b',f:'\f',n:'\n',r:'\r',t:'\t','"':'"','\\':'\\','/':'/'};
+  const str=()=>{const q=src[i],start=i;
+    if(q==="'")bad('singleQuotes',"Strings need double quotes, not single quotes");
+    else if(q==='\u201C'||q==='\u2018')bad('curlyQuotes',"Curly quotes aren't valid JSON; use straight double quotes");
+    const ends=q==='\u201C'?'\u201D"':q==='\u2018'?"\u2019'":q;i++;let out='';
+    for(;;){if(i>=src.length)fail('String is never closed',start);
+      const c=src[i];
+      if(ends.includes(c)){i++;return out}
+      if(c==='\\'){const n=src[i+1];
+        if(n===undefined)fail('String is never closed',start);
+        if(n==='u'){const h=src.slice(i+2,i+6);if(!/^[0-9a-fA-F]{4}$/.test(h))fail('Bad \\u escape in string');out+=String.fromCharCode(parseInt(h,16));i+=6}
+        else if(Object.prototype.hasOwnProperty.call(ESC,n)){out+=ESC[n];i+=2}
+        else{bad('escapes','Unknown escape \\'+n);out+=n;i+=2}
+        continue}
+      if(c==='\n'||c==='\r'||c==='\t'){bad('rawControls','Line breaks and tabs inside strings must be escaped (\\n, \\t)');out+=c;i++;continue}
+      out+=c;i++}};
+  const val=()=>{ws();const c=src[i];
+    if(c==='{')return obj();if(c==='[')return arr();
+    if(c!==undefined&&QUOTES.includes(c))return str();
+    if(c==='`')fail("A markdown code fence (```) isn't JSON");
+    if(c===undefined)fail('Unexpected end: the JSON is incomplete');
+    const sm=/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;sm.lastIndex=i;const m=sm.exec(src);
+    if(m){const s=m[0],p=i;i+=s.length;if(!STRICTNUM.test(s)){if(!lenient)fail('Invalid number: '+s,p);note('numbers');return new Num(normNum(s))}return new Num(s)}
+    const id=/[A-Za-z_$][\w$]*/y;id.lastIndex=i;const w=id.exec(src);
+    if(w){const s=w[0],p=i;i+=s.length;
+      if(s==='true')return true;if(s==='false')return false;if(s==='null')return null;
+      const alt={True:true,False:false,None:null,undefined:null,NaN:null,Infinity:null};
+      if(Object.prototype.hasOwnProperty.call(alt,s)){if(!lenient)fail('"'+s+'" is not valid JSON',p);note('nonJsonValues');return alt[s]}
+      fail('Unexpected word "'+s+'" (text must be in double quotes)',p)}
+    fail('Unexpected character "'+c+'"')};
+  const obj=()=>{const o=new Map(),st=i;i++;ws();
+    if(src[i]==='}'){i++;return o}
+    for(;;){ws();const c=src[i];let k;
+      if(c!==undefined&&QUOTES.includes(c))k=str();
+      else{const id=/[A-Za-z_$][\w$]*|\d+/y;id.lastIndex=i;const m=id.exec(src);
+        if(!m)fail(c===undefined?'Unexpected end: object is never closed':c===','?'Extra comma (two commas in a row)':'Expected a key in double quotes');
+        bad('unquotedKeys','Keys must be in double quotes');k=m[0];i+=k.length}
+      ws();if(src[i]!==':')fail("Expected ':' after the key");i++;
+      o.set(k,val());ws();const d=src[i];
+      if(d===','){i++;ws();if(src[i]==='}'){bad('trailingCommas','Trailing comma before }');i++;return o}continue}
+      if(d==='}'){i++;return o}
+      if(d===undefined)fail('Unexpected end: object is never closed',st);
+      if(lenient&&/["'\u201C\u2018\w$]/.test(d)){note('missingCommas');continue}
+      fail("Expected ',' or '}' after the value")}};
+  const arr=()=>{const a=[],st=i;i++;ws();
+    if(src[i]===']'){i++;return a}
+    for(;;){a.push(val());ws();const d=src[i];
+      if(d===','){i++;ws();if(src[i]===']'){bad('trailingCommas','Trailing comma before ]');i++;return a}continue}
+      if(d===']'){i++;return a}
+      if(d===undefined)fail('Unexpected end: array is never closed',st);
+      if(lenient&&/["'\u201C\u2018\w$+\-.\[{]/.test(d)){note('missingCommas');continue}
+      fail("Expected ',' or ']' after the value")}};
+  ws();const v=val();ws();
+  if(i<src.length)fail('Extra text after the JSON ended');
+  return{value:v,fixes}
+}
+function ser(v,ind,sort,lvl=0){
+  if(v instanceof Num)return v.raw;
+  if(v===null||typeof v==='boolean')return String(v);
+  if(typeof v==='string')return JSON.stringify(v);
+  const nl=ind?'\n'+ind.repeat(lvl+1):'',end=ind?'\n'+ind.repeat(lvl):'';
+  if(Array.isArray(v))return v.length?'['+v.map(x=>nl+ser(x,ind,sort,lvl+1)).join(',')+end+']':'[]';
+  const e=[...v.entries()];if(sort)e.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+  return e.length?'{'+e.map(([k,x])=>nl+JSON.stringify(k)+(ind?': ':':')+ser(x,ind,sort,lvl+1)).join(',')+end+'}':'{}'
+}
+const lineCol=(t,p)=>{const b=t.slice(0,p).split('\n');return{line:b.length,col:b[b.length-1].length+1}};
+const LABELS={trailingCommas:'trailing commas removed',comments:'comments removed',singleQuotes:'single quotes converted',curlyQuotes:'curly quotes converted',unquotedKeys:'unquoted keys quoted',nonJsonValues:'True/None/undefined converted',missingCommas:'missing commas added',codeFences:'code fence removed',numbers:'numbers cleaned up',escapes:'escapes fixed',rawControls:'line breaks in strings escaped',oddSpaces:'invisible characters removed'};
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
+const hl=s=>esc(s).replace(/("(?:[^"\\]|\\.)*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,(m,str,col,bool)=>str?'<span class="'+(col?'k':'s')+'">'+str+'</span>'+(col||''):'<span class="'+(bool?'b':'n')+'">'+m+'</span>');
+//#core-end
+const $=id=>document.getElementById(id),inp=$('in'),out=$('out'),st=$('status');
+const indent=()=>({2:'  ',4:'    ',tab:'\t',min:''})[$('indent').value];
+let outText='';const setOut=s=>{outText=s;out.innerHTML=hl(s)};
+const setStatus=(c,h)=>{st.className=c;st.innerHTML=h};
+const where=(t,e)=>{const lc=lineCol(t,e.pos);return{lc,line:t.split('\n')[lc.line-1]||''}};
+function run(){
+  const t=inp.value;
+  if(!t.trim()){setOut('');setStatus('','Paste JSON on the left. Fix &amp; format repairs trailing commas, comments, single quotes, unquoted keys and more.');return}
+  try{const r=parseJSON(t,false),s=ser(r.value,indent(),$('sort').checked);setOut(s);
+    setStatus('ok','Valid JSON. '+t.length.toLocaleString()+' characters in, '+s.length.toLocaleString()+' out.')}
+  catch(e){setOut('');
+    if(!(e instanceof PErr)){setStatus('bad','Could not read this JSON ('+esc(e.message)+').');return}
+    const {lc,line}=where(t,e);let hint='';
+    try{const k=Object.keys(parseJSON(t,true).fixes);if(k.length)hint='<br>This looks fixable ('+k.map(x=>LABELS[x]).join(', ')+'). Press <b>Fix &amp; format</b>.'}catch(_){}
+    setStatus('bad','<b>Invalid JSON:</b> '+esc(e.message)+' <a href="#" id="goto">(line '+lc.line+', column '+lc.col+')</a><pre>'+esc(line.slice(Math.max(0,lc.col-41),lc.col+40))+'\n'+' '.repeat(Math.min(lc.col-1,40))+'^</pre>'+hint)}
+}
+let timer;const later=()=>{clearTimeout(timer);timer=setTimeout(run,150)};
+inp.addEventListener('input',later);$('indent').onchange=run;$('sort').onchange=run;
+st.addEventListener('click',ev=>{if(ev.target.id==='goto'){ev.preventDefault();try{parseJSON(inp.value,false)}catch(e){inp.focus();inp.setSelectionRange(e.pos,e.pos+1)}}});
+$('fix').onclick=()=>{const t=inp.value;if(!t.trim())return;
+  try{const r=parseJSON(t,true),s=ser(r.value,indent(),$('sort').checked);
+    inp.focus();inp.select();if(!document.execCommand('insertText',false,s))inp.value=s;
+    run();const k=Object.keys(r.fixes);
+    st.insertAdjacentHTML('beforeend',k.length?'<br>Fixed: '+k.map(x=>LABELS[x]+' ('+r.fixes[x]+')').join(', ')+'.':'<br>Nothing needed fixing.')}
+  catch(e){if(!(e instanceof PErr))throw e;const {lc}=where(t,e);
+    setStatus('bad','Could not repair this: '+esc(e.message)+' (line '+lc.line+', column '+lc.col+'). Fix that spot by hand and try again.')}};
+$('sample').onclick=()=>{inp.value="// user record\n{\n  name: 'Ada',\n  \"tags\": ['math', 'code',],\n  active: True,\n  id: 12345678901234567890,\n}";run()};
+$('clear').onclick=()=>{inp.value='';run();inp.focus()};
+$('copy').onclick=async()=>{const s=outText;if(!s)return;
+  try{await navigator.clipboard.writeText(s)}catch(_){const a=document.createElement('textarea');a.value=s;document.body.append(a);a.select();document.execCommand('copy');a.remove()}
+  $('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy result',1200)};
+run();
+</script>
+</body>
+</html>
